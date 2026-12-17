@@ -494,25 +494,54 @@
     }
 
     .samurai {
+      position: relative;
       display: block;
       height: clamp(190px, 28vh, 310px);
-      width: auto;
       aspect-ratio: 3 / 4;
       transform-origin: 50% 94%;
       filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.4));
       will-change: transform;
     }
 
+    .samurai-part {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      pointer-events: none;
+      will-change: transform;
+    }
+
+    .samurai-upper {
+      clip-path: inset(0 0 37% 0);
+      transform-origin: 50% 62%;
+    }
+
+    .samurai-legs {
+      clip-path: inset(62% 0 0 0);
+      transform-origin: 50% 62%;
+    }
+
     .slash-arc {
       position: absolute;
       left: 50%;
-      top: 48%;
-      width: clamp(120px, 12vw, 175px);
+      top: 44%;
+      width: clamp(130px, 13vw, 190px);
       height: auto;
       pointer-events: none;
       z-index: 6;
       opacity: 0;
-      filter: drop-shadow(0 0 10px rgba(255, 200, 120, 0.95));
+      filter: drop-shadow(0 0 8px rgba(255, 240, 210, 0.85));
+    }
+
+    .fx-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 5;
     }
 
     /* Subtle Warm Threshold Mist when crossing the Shrine Doorway */
@@ -672,6 +701,7 @@
       <div class="grain-overlay" aria-hidden="true"></div>
       <h1 class="title" id="prizesTitle">PRIZES</h1>
       <div class="leaves-layer" id="leaves" aria-hidden="true"></div>
+      <canvas class="fx-canvas" id="fxCanvas" aria-hidden="true"></canvas>
 
       <!-- Stack 1: 3RD Place -->
       <div class="stack stack-1">
@@ -753,7 +783,10 @@
 
       <div class="samurai-rig" id="samuraiRig">
         <div class="samurai-shadow" id="samuraiShadow" aria-hidden="true"></div>
-        <img src="samurai.png" class="samurai" id="samurai" alt="Samurai walking past prize stacks" />
+        <div class="samurai" id="samurai">
+          <img src="samurai.png" class="samurai-part samurai-legs" id="samuraiLegs" alt="" aria-hidden="true" />
+          <img src="samurai.png" class="samurai-part samurai-upper" id="samuraiUpper" alt="Samurai walking past prize stacks" />
+        </div>
       </div>
     </div>
 
@@ -795,6 +828,136 @@
       const samuraiRig = document.getElementById("samuraiRig");
       const samuraiShadow = document.getElementById("samuraiShadow");
       const samurai = document.getElementById("samurai");
+      const samuraiUpper = document.getElementById("samuraiUpper");
+      const samuraiLegs = document.getElementById("samuraiLegs");
+      const fxCanvas = document.getElementById("fxCanvas");
+      const fxCtx = fxCanvas ? fxCanvas.getContext("2d") : null;
+      const particles = [];
+      let fxRaf = null;
+
+      function resizeFxCanvas() {
+        if (!fxCanvas) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        fxCanvas.width = Math.round(courtyardWorld.clientWidth * dpr);
+        fxCanvas.height = Math.round(courtyardWorld.clientHeight * dpr);
+        if (fxCtx) fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      resizeFxCanvas();
+      window.addEventListener("resize", resizeFxCanvas, { passive: true });
+
+      function tickParticles(now) {
+        if (!fxCtx) return;
+        fxCtx.clearRect(0, 0, courtyardWorld.clientWidth, courtyardWorld.clientHeight);
+        let alive = false;
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const pt = particles[i];
+          const age = now - pt.born;
+          if (age >= pt.life) {
+            particles.splice(i, 1);
+            continue;
+          }
+          alive = true;
+          const dt = 0.016;
+          pt.vy += pt.g * dt;
+          pt.vx *= pt.drag;
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+          pt.rot += pt.vrot * dt;
+          const alpha = (1 - age / pt.life) * pt.alpha;
+
+          fxCtx.save();
+          fxCtx.globalAlpha = Math.max(0, alpha);
+          fxCtx.translate(pt.x, pt.y);
+          fxCtx.rotate(pt.rot);
+          fxCtx.fillStyle = pt.color;
+          if (pt.kind === "dust") {
+            const r = pt.size * (1 + (age / pt.life) * 0.9);
+            fxCtx.beginPath();
+            fxCtx.arc(0, 0, r, 0, Math.PI * 2);
+            fxCtx.fill();
+          } else {
+            fxCtx.fillRect(-pt.w * 0.5, -pt.h * 0.5, pt.w, pt.h);
+          }
+          fxCtx.restore();
+        }
+        fxRaf = alive ? requestAnimationFrame(tickParticles) : null;
+      }
+
+      function ensureFxLoop() {
+        if (!fxRaf && fxCtx) fxRaf = requestAnimationFrame(tickParticles);
+      }
+
+      function spawnDustAndPetals(x, y) {
+        if (!fxCtx) return;
+        const now = performance.now();
+        for (let i = 0; i < 4; i++) {
+          particles.push({
+            kind: "dust",
+            x: x + (Math.random() - 0.5) * 14,
+            y: y - Math.random() * 6,
+            vx: -28 - Math.random() * 34,
+            vy: -10 - Math.random() * 18,
+            g: 18,
+            drag: 0.94,
+            size: 3 + Math.random() * 4,
+            rot: 0,
+            vrot: 0,
+            alpha: 0.28,
+            color: "rgba(224, 204, 178, 0.9)",
+            born: now,
+            life: 360 + Math.random() * 140
+          });
+        }
+        for (let i = 0; i < 2; i++) {
+          particles.push({
+            kind: "flake",
+            x: x + (Math.random() - 0.5) * 18,
+            y: y - 2,
+            vx: -35 - Math.random() * 40,
+            vy: -42 - Math.random() * 35,
+            g: 140,
+            drag: 0.97,
+            w: 7,
+            h: 4.5,
+            rot: Math.random() * Math.PI,
+            vrot: (Math.random() - 0.5) * 9,
+            alpha: 0.85,
+            color: i % 2 === 0 ? "#c83824" : "#d95d2b",
+            born: now,
+            life: 440 + Math.random() * 140
+          });
+        }
+        ensureFxLoop();
+      }
+
+      function spawnSlashBurst(x, y) {
+        if (!fxCtx) return;
+        const now = performance.now();
+        for (let i = 0; i < 12; i++) {
+          const isSeal = i % 3 === 0;
+          const angle = (Math.random() - 0.5) * 2.2 - 0.3;
+          const speed = 95 + Math.random() * 165;
+          particles.push({
+            kind: "flake",
+            x: x + (Math.random() - 0.5) * 16,
+            y: y + (Math.random() - 0.5) * 28,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - 55,
+            g: isSeal ? 220 : 420,
+            drag: isSeal ? 0.95 : 0.98,
+            w: isSeal ? 7 : 10 + Math.random() * 6,
+            h: isSeal ? 5 : 2.2,
+            rot: Math.random() * Math.PI,
+            vrot: (Math.random() - 0.5) * 14,
+            alpha: 0.95,
+            color: isSeal ? (i % 2 === 0 ? "#f2ece1" : "#c83824") : "#d6b372",
+            born: now,
+            life: 420 + Math.random() * 180
+          });
+        }
+        ensureFxLoop();
+      }
+
       const leavesLayer = document.getElementById("leaves");
       const cards = Array.from(scene.querySelectorAll(".bounty-card"));
 
@@ -930,6 +1093,10 @@
         const isChamp = card.dataset.tier === "CHAMPION";
         if (!forceReplay && card.classList.contains("unlocked")) return;
         playKatanaSlash(isChamp);
+        const stack = card.closest(".stack");
+        if (stack) {
+          spawnSlashBurst(stack.offsetLeft, scene.clientHeight * 0.82);
+        }
         card.classList.remove("locked", "card-slam-anim");
         card.classList.add("unlocked");
         void card.offsetWidth;
@@ -985,9 +1152,23 @@
       const START_OFFSET = 240;
       const totalDistance = scene.clientWidth + START_OFFSET + 80;
       const samuraiW = samurai.offsetHeight * 0.75;
-      const bladeReach = samuraiW * 0.68;
-      const LUNGE_DIST = 32;
+      const bladeReach = samuraiW * 0.66;
+      const LUNGE_DIST = 34;
       const stackHits = [];
+      const stepMarkers = [];
+      let prevProgress = 0;
+
+      // Subtle breathing idle loop (active once the samurai finishes the walk).
+      const idleBreath = gsap.to(samurai, {
+        scaleY: 1.008,
+        y: -1.2,
+        duration: 1.9,
+        repeat: -1,
+        yoyo: true,
+        ease: "sine.inOut",
+        paused: true
+      });
+      let endWalkProgress = 0.85;
 
       const tl = gsap.timeline({
         scrollTrigger: {
@@ -1002,28 +1183,54 @@
               if (p >= hitProgress) revealCard(card, false);
               else if (p < hitProgress - 0.03) sealCard(card);
             });
+            if (p > prevProgress) {
+              stepMarkers.forEach((m) => {
+                if (prevProgress < m.progress && p >= m.progress) {
+                  spawnDustAndPetals(m.footX, scene.clientHeight * 0.945);
+                }
+              });
+            }
+            prevProgress = p;
+            if (p >= endWalkProgress) {
+              if (idleBreath.paused()) idleBreath.play();
+            } else if (!idleBreath.paused()) {
+              idleBreath.pause(0);
+            }
             const inside = Number(gsap.getProperty(templeInterior, "opacity")) > 0.5;
             templeInterior.style.pointerEvents = inside ? "auto" : "none";
           }
         }
       });
 
-      // Natural human stride cadence: accelerate/decelerate smoothly with heel-strike weight transfer.
+      // Hip-articulated walk cycle: step-push surge -> firm foot plant (eliminates floating).
       function addWalkSegment(fromX, toX, startTime) {
         const dist = Math.max(40, toX - fromX);
-        const steps = Math.max(2, Math.round(dist / 86));
-        const stepDur = 0.34;
+        const strideLen = Math.max(64, samuraiW * 0.42);
+        const steps = Math.max(2, Math.round(dist / strideLen));
+        const stepDur = 0.36;
+        const stepDx = dist / steps;
         const dur = steps * stepDur;
-
-        tl.to(samuraiRig, { x: toX, duration: dur, ease: "power1.inOut" }, startTime);
 
         for (let s = 0; s < steps; s++) {
           const st = startTime + s * stepDur;
           const isLast = s === steps - 1;
-          tl.to(samurai, { y: -4.5, scaleY: 1.01, rotation: s % 2 === 0 ? 1.5 : 0.4, duration: stepDur * 0.52, ease: "power1.out" }, st);
-          tl.to(samuraiShadow, { scaleX: 0.93, opacity: 0.75, duration: stepDur * 0.52, ease: "power1.out" }, st);
-          tl.to(samurai, { y: isLast ? 0 : 1.5, scaleY: isLast ? 1 : 0.985, rotation: isLast ? 0 : 0.5, duration: stepDur * 0.48, ease: "power2.in" }, st + stepDur * 0.52);
-          tl.to(samuraiShadow, { scaleX: isLast ? 1 : 1.04, opacity: isLast ? 0.88 : 0.95, duration: stepDur * 0.48, ease: "power2.in" }, st + stepDur * 0.52);
+          const stepTargetX = fromX + (s + 1) * stepDx;
+          const swingDir = s % 2 === 0 ? 1 : -1;
+          const pushDur = stepDur * 0.62;
+          const plantDur = stepDur * 0.38;
+
+          stepMarkers.push({ time: st + pushDur * 0.3, footX: fromX + s * stepDx - START_OFFSET + samuraiW * 0.32 });
+
+          // Push-off & stride: rig surges forward while legs swing from the hip
+          tl.to(samuraiRig, { x: stepTargetX, duration: pushDur, ease: "power2.out" }, st);
+          tl.to(samuraiLegs, { skewX: -7 * swingDir, rotation: 3.5 * swingDir, scaleY: 1.02, y: -2, duration: pushDur, ease: "power2.out" }, st);
+          tl.to(samuraiUpper, { y: -2, rotation: 1.2, skewX: 1.6, duration: pushDur, ease: "sine.out" }, st);
+          tl.to(samuraiShadow, { scaleX: 0.9, opacity: 0.72, duration: pushDur, ease: "power2.out" }, st);
+
+          // Firm foot plant: horizontal travel stops, weight settles onto stone
+          tl.to(samuraiLegs, { skewX: 0, rotation: 0, scaleY: isLast ? 1 : 0.96, y: isLast ? 0 : 1.5, duration: plantDur, ease: "power2.in" }, st + pushDur);
+          tl.to(samuraiUpper, { y: isLast ? 0 : 1, rotation: 0, skewX: 0, duration: plantDur, ease: "power2.in" }, st + pushDur);
+          tl.to(samuraiShadow, { scaleX: isLast ? 1 : 1.08, opacity: isLast ? 0.88 : 0.96, duration: plantDur, ease: "power2.in" }, st + pushDur);
         }
 
         return startTime + dur;
@@ -1043,30 +1250,35 @@
         stack.insertAdjacentHTML(
           "beforeend",
           `<svg class="slash-arc" viewBox="0 0 180 100" aria-hidden="true">
-            <path d="M12,78 Q90,10 168,36 Q94,32 12,78 Z" fill="#fff7e8"/>
-            <path d="M22,74 Q92,16 164,37" fill="none" stroke="#e0473d" stroke-width="3" stroke-linecap="round"/>
+            <path class="slash-sumi" d="M12,78 Q92,8 168,36" fill="none" stroke="#141210" stroke-width="11" stroke-linecap="round" stroke-dasharray="190" stroke-dashoffset="190"/>
+            <path class="slash-white" d="M14,76 Q92,10 166,36" fill="none" stroke="#fff7e8" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="190" stroke-dashoffset="190"/>
           </svg>`
         );
         const slashArc = stack.querySelector(".slash-arc");
+        const slashSumi = slashArc.querySelector(".slash-sumi");
+        const slashWhite = slashArc.querySelector(".slash-white");
 
-        // 1. Stride smoothly up to the stack
+        // 1. Suriashi glide up to the bamboo stack (katana kept in relaxed low gedan guard)
         t = addWalkSegment(curX, targetX, t);
 
-        // 2. Composed grounded stance
-        tl.to(samurai, { y: 6, scaleX: 1.02, scaleY: 0.97, rotation: -3, duration: 0.28, ease: "power2.out" }, t);
-        tl.to(samuraiShadow, { scaleX: 1.1, opacity: 1, duration: 0.28, ease: "power2.out" }, t);
-        t += 0.28;
+        // 2. Anticipation: torso dips forward ~10-12deg, sword arm pulls back (~60-80ms)
+        tl.to(samurai, { y: 4, rotation: -10, skewX: -3, x: -5, duration: 0.08, ease: "power2.in" }, t);
+        tl.to(samuraiShadow, { scaleX: 1.08, opacity: 0.96, duration: 0.08, ease: "power2.in" }, t);
+        t += 0.08;
 
-        // 3. Snappy forward step-cut + glowing katana slash
-        tl.to(samuraiRig, { x: lungeX, duration: 0.14, ease: "power4.out" }, t);
-        tl.to(samurai, { y: 2, scaleX: 1.02, scaleY: 0.99, rotation: 3.5, duration: 0.14, ease: "power4.out" }, t);
-        tl.fromTo(
-          slashArc,
-          { xPercent: -50, yPercent: -50, opacity: 0, scale: 0.4, rotation: -24 },
-          { xPercent: -50, yPercent: -50, opacity: 1, scale: 1.15, rotation: 6, duration: 0.14, ease: "power2.out" },
-          t + 0.08
-        );
-        tl.to(slashArc, { opacity: 0, scale: 1.28, duration: 0.18, ease: "power1.in" }, t + 0.22);
+        // 3. Snap slash + crescent SVG trail (exponential ease-out)
+        tl.to(samuraiRig, { x: lungeX, duration: 0.09, ease: "expo.out" }, t);
+        tl.to(samurai, { y: 2, rotation: 11, skewX: 3.5, x: 4, duration: 0.09, ease: "expo.out" }, t);
+
+        const contactTime = t + 0.05;
+        tl.set(slashArc, { xPercent: -50, yPercent: -50, opacity: 1, rotation: -8 }, t + 0.02);
+        tl.fromTo([slashSumi, slashWhite], { strokeDashoffset: 190 }, { strokeDashoffset: 0, duration: 0.1, ease: "expo.out" }, t + 0.02);
+        tl.to(slashArc, { opacity: 0, duration: 0.12, ease: "power2.in" }, contactTime + 0.05);
+
+        // 4. Micro screen shake (2px, 80ms) + exact-frame bamboo split & card reveal at contact
+        tl.to(courtyardWorld, { x: 2, y: -1.5, duration: 0.025, ease: "none" }, contactTime);
+        tl.to(courtyardWorld, { x: -2, y: 1.5, duration: 0.03, ease: "none" }, contactTime + 0.025);
+        tl.to(courtyardWorld, { x: 0, y: 0, duration: 0.025, ease: "none" }, contactTime + 0.055);
 
         rolls.forEach((roll, i) => {
           const cfg = SCATTER[i];
@@ -1074,22 +1286,23 @@
             x: cfg.x * scaleX,
             y: i * 0.22 * stackHeight + cfg.yPad,
             rotation: cfg.rotation,
-            duration: 0.72,
+            duration: 0.68,
             ease: "bounce.out"
-          }, t + 0.10 + i * 0.04);
+          }, contactTime + i * 0.03);
         });
 
-        stackHits.push({ card, hitTime: t + 0.11 });
-        t += 0.30; // brief zanshin follow-through pause after strike
+        stackHits.push({ card, hitTime: contactTime });
 
-        // 4. Recover upright posture cleanly before stepping forward
-        tl.to(samurai, { y: 0, scaleX: 1, scaleY: 1, rotation: 0, duration: 0.22, ease: "power2.inOut" }, t);
-        tl.to(samuraiShadow, { scaleX: 1, opacity: 0.88, duration: 0.22, ease: "power2.inOut" }, t);
+        // 5. Hitstop (~60ms impact freeze) + zanshin recovery back to relaxed low gedan guard
+        t = contactTime + 0.06;
+        tl.to(samurai, { y: 0, rotation: 0, skewX: 0, x: 0, duration: 0.22, ease: "power2.out" }, t + 0.14);
+        tl.to(samuraiShadow, { scaleX: 1, opacity: 0.88, duration: 0.22, ease: "power2.out" }, t + 0.14);
         curX = lungeX;
-        t += 0.22;
+        t += 0.36;
       });
 
       t = addWalkSegment(curX, totalDistance, t);
+      const walkEndTime = t;
 
       // Final Phase: Smoothly open the shrine gates and glide through the doorway into the temple
       const gateTime = t - 0.1;
@@ -1112,8 +1325,12 @@
       tl.from([sanctuaryHeader, trackBanner], { y: 22, opacity: 0, stagger: 0.16, duration: 0.75, ease: "power2.out" }, enterTime + 1.55);
 
       const totalDur = tl.duration();
+      endWalkProgress = Math.min(0.99, walkEndTime / totalDur);
       stackHits.forEach((hit) => {
         hit.hitProgress = Math.min(0.97, hit.hitTime / totalDur);
+      });
+      stepMarkers.forEach((m) => {
+        m.progress = m.time / totalDur;
       });
     });
   </script>
